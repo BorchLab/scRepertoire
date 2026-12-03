@@ -1,12 +1,12 @@
-# Workflow derived from https://github.com/r-lib/actions/tree/v2/examples
-# Need help debugging build failures? Start at https://github.com/r-lib/actions#where-to-find-help
+# Builds the pkgdown site and deploys it to the borch.dev website repo,
+# where Netlify serves it at https://www.borch.dev/uploads/scRepertoire/
+# Modeled on the BorchLab/bHIVE pkgdown workflow.
+#
+# Requires the WEBSITE_DEPLOY_TOKEN secret: a token with write access to
+# ncborcherding/borcherding.
 on:
   push:
-    branches: [main, devel]
-  pull_request:
-    branches: [main, devel]
-  release:
-    types: [published]
+    branches: [devel]
   workflow_dispatch:
 
 name: pkgdown
@@ -14,13 +14,12 @@ name: pkgdown
 jobs:
   pkgdown:
     runs-on: ubuntu-latest
-    # Only restrict concurrency for non-PR jobs
+    timeout-minutes: 180
     concurrency:
-      group: pkgdown-${{ github.event_name != 'pull_request' || github.run_id }}
+      group: pkgdown
+      cancel-in-progress: false
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -30,22 +29,77 @@ jobs:
         with:
           use-public-rspm: true
 
+      # The articles under vignettes/articles load many packages that are
+      # not in DESCRIPTION, so they are listed here.
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
           extra-packages: |
             any::pkgdown
             local::.
             BorchLab/immApex@devel
+            BorchLab/immReferent
+            BorchLab/Trex
+            BorchLab/Ibex
+            BorchLab/immLynx
+            BorchLab/immGLIPH
+            BorchLab/immSterna
+            BorchLab/immNephila
+            BorchLab/escape
+            kalaga27/tcrpheno
+            bioc::dandelionR
+            bioc::scater
+            bioc::miloR
+            bioc::destiny
+            bioc::mumosa
+            bioc::bluster
+            bioc::SpatialExperiment
+            bioc::ggtree
+            any::Seurat
+            any::immunarch
+            any::alakazam
+            any::shazam
+            any::scoper
+            any::dowser
+            any::Peptides
+            any::circlize
+            any::viridis
+            any::dplyr
+            any::tibble
+            any::stringr
+            any::scales
+            any::patchwork
+            any::kableExtra
+            any::RColorBrewer
+            any::randomForest
+            any::igraph
+            any::ggraph
+            any::tidygraph
+            any::reticulate
+            any::transport
+            any::T4transport
+            any::clue
+            any::ggalluvial
+            any::lme4
+            any::digest
           needs: website
 
-      - name: Build site
-        run: pkgdown::build_site_github_pages(new_process = FALSE, install = FALSE)
+      - name: Download example Seurat object
+        run: |
+          curl -fsSL --retry 3 \
+            -o vignettes/articles/scRep_example_full.rds \
+            https://www.borch.dev/uploads/data/scRep_example_full.rds
+
+      - name: Build pkgdown site
+        run: |
+          pkgdown::build_site_github_pages(new_process = FALSE, install = FALSE)
         shell: Rscript {0}
 
-      - name: Deploy to GitHub pages 🚀
-        if: github.event_name != 'pull_request'
-        uses: JamesIves/github-pages-deploy-action@v4.4.1
+      - name: Deploy to borch.dev website repo
+        uses: JamesIves/github-pages-deploy-action@v4.7.3
         with:
-          clean: false
-          branch: gh-pages
+          repository-name: ncborcherding/borcherding
+          branch: master
           folder: docs
+          target-folder: static/uploads/scRepertoire
+          token: ${{ secrets.WEBSITE_DEPLOY_TOKEN }}
+          clean: true

@@ -68,6 +68,12 @@ navbar:
       href: articles/immGLIPH.html
     - text: Immune Reference Data with immReferent
       href: articles/immReferent.html
+    - text: Removing Barcode Hopping with vdjHopper
+      href: articles/vdjHopper.html
+    - text: Modeling Clonal Trajectories with immSterna
+      href: articles/immSterna.html
+    - text: Repertoire Similarity Networks with immNephila
+      href: articles/immNephila.html
     - text: Single-cell Gene Set Enrichment with escape
       href: articles/Running_Escape.html
   - text: Compatible Packages
@@ -123,6 +129,9 @@ articles:
   - articles/immLynx
   - articles/immGLIPH
   - articles/immReferent
+  - articles/vdjHopper
+  - articles/immSterna
+  - articles/immNephila
   - articles/Running_Escape
 - title: Compatible Packages
   navbar: ~
@@ -150,6 +159,7 @@ reference:
   - addVariable
   - subsetClones
   - exportClones
+  - exportDowser
   - createHTOContigList
   - getContigDoublets
   - annotateInvariant
