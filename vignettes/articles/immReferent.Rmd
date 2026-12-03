@@ -52,6 +52,10 @@ if (has_immReferent) {
 
 can_run <- has_immReferent & imgt_ok
 
+# HLA alignments need a version of immReferent that has getIMGTAlignment()
+can_align <- can_run &&
+  exists("getIMGTAlignment", envir = asNamespace("immReferent"), inherits = FALSE)
+
 set.seed(42)
 ```
 
@@ -62,6 +66,7 @@ The [immReferent](https://github.com/BorchLab/immReferent) package provides a ce
 In the context of scRepertoire, immReferent is useful for:
 
 * Obtaining the reference gene sequences used in TCR/BCR analysis
+* Working with HLA alleles in canonical IMGT residue numbering, from the IPD-IMGT/HLA alignments
 * Exporting formatted references for tools like MiXCR, TRUST4, Cell Ranger, and IgBLAST
 * Ensuring offline reproducibility through its caching system
 
@@ -135,6 +140,50 @@ igh_ogrdb <- getOGRDB(
 igh_ogrdb
 ```
 
+## HLA Alignments and IMGT Residue Numbering
+
+`getIMGT(gene = "HLA")` returns *unaligned* sequences, which do not tell you which residue is position 97 of HLA-A. Alleles differ in length, many are only partially sequenced, and the mature protein is numbered from 1 after a leader peptide. `getIMGTAlignment()` downloads and parses the IPD-IMGT/HLA alignment for a locus instead, keeping the IMGT numbering exactly as IPD-IMGT/HLA records it. This is the reliable way to ask position-level questions about HLA alleles, such as the residues lining a peptide-binding pocket.
+
+```{r aln_prot, eval = can_align}
+hla_a <- getIMGTAlignment(gene = "A",
+                          type = "PROT")
+hla_a
+```
+
+The `alignment` element is a character matrix with one row per allele, named by the full IMGT allele name, and one column per IMGT position. The column names follow the IMGT labels verbatim:
+
+* The **leader peptide** has negative positions, and the mature protein starts at 1. There is **no position 0**.
+* Columns that are **insertions** relative to the reference allele are labeled `"<position>.<n>"`, such as `"1.1"`.
+
+```{r aln_positions, eval = can_align}
+head(hla_a$positions, 30)
+```
+
+A residue is looked up directly by allele and position:
+
+```{r aln_lookup, eval = can_align}
+hla_a$alignment[1:5, c("9", "97", "114", "116")]
+```
+
+The `"-"` ("same as reference") characters in the alignment files are expanded to the actual residue. Three characters keep their own meaning: `"."` is an indel, `"*"` is unknown or unsequenced, and `"X"` is a stop codon. Count `"*"` as missing when summarizing a position across alleles:
+
+```{r aln_tally, eval = can_align}
+pos97 <- hla_a$alignment[, "97"]
+sort(table(pos97[pos97 != "*"]), decreasing = TRUE)
+```
+
+With `type = "NUC"`, the alignment is in cDNA coordinates and `boundaries` gives the exon ends. The `alleles` argument keeps only the alleles you name, which helps with the large nucleotide alignments of the classical loci:
+
+```{r aln_nuc, eval = can_align}
+dra_nuc <- getIMGTAlignment(gene = "DRA",
+                            type = "NUC",
+                            alleles = c("DRA*01:01:01:01", "DRA*01:01:01:02"),
+                            suppressMessages = TRUE)
+dra_nuc$boundaries
+```
+
+Alignments share the package cache: `loadIMGTAlignment()` loads a cached alignment and `refreshIMGTAlignment()` re-downloads the latest IPD-IMGT/HLA release.
+
 ## Exporting for External Tools
 
 immReferent can export reference sequences formatted for popular analysis tools.
@@ -199,7 +248,7 @@ cached <- loadIMGT(species = "human",
                    type = "NUC")
 ```
 
-To force a re-download when the online data has been updated:
+To force a re-download when the online data has been updated (`refreshIMGTAlignment()` does the same for HLA alignments):
 
 ```{r refresh, eval = can_run}
 fresh <- refreshIMGT(species = "human",
