@@ -1,0 +1,331 @@
+---
+title: "Repertoire Similarity Networks with immNephila"
+date: 'Compiled: `r format(Sys.Date(), "%B %d, %Y")`'
+output: rmarkdown::html_vignette
+theme: united
+df_print: kable
+vignette: >
+  %\VignetteIndexEntry{Repertoire Similarity Networks with immNephila}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+<style>
+p.caption {
+  font-size: 0.9em;
+}
+</style>
+
+```{r setup, include = FALSE}
+all_times <- list()  # store the time for each chunk
+knitr::knit_hooks$set(time_it = local({
+  now <- NULL
+  function(before, options) {
+    if (before) {
+      now <<- Sys.time()
+    } else {
+      res <- difftime(Sys.time(), now, units = "secs")
+      all_times[[options$label]] <<- res
+    }
+  }
+}))
+knitr::opts_chunk$set(
+  tidy = FALSE,
+  tidy.opts = list(width.cutoff = 95),
+  message = FALSE,
+  warning = FALSE,
+  time_it = TRUE,
+  fig.width = 7,
+  fig.height = 5
+)
+
+suppressMessages(library(scRepertoire))
+suppressMessages(library(immNephila))
+suppressMessages(library(igraph))
+suppressMessages(library(ggplot2))
+```
+
+# Getting Started
+
+**immNephila** builds TCR and BCR sequence-similarity networks, extracts their topology at multiple resolutions, and compares whole repertoires with optimal transport. It extends the network construction in [immApex](https://github.com/BorchLab/immApex) with:
+
+* **Pluggable edge weights**: binary (edge present or absent) or continuous (1 minus normalized distance).
+* **Multi-resolution community structure**: Leiden or Louvain communities summarized with PAGA-style graph abstraction.
+* **Optimal transport**: Wasserstein distances between entire repertoire distributions over a shared sequence-similarity graph, with a longitudinal decomposition into persistent, short-range and long-range components.
+* **Paired-chain networks**: alpha and beta CDR3 chains combined with per-edge chain resolution.
+
+More information is available at the [immNephila GitHub Repo](https://github.com/BorchLab/immNephila).
+
+## Installation
+
+```{r, eval = FALSE}
+devtools::install_github("BorchLab/immNephila")
+```
+
+## Integration with the scRepertoire Ecosystem
+
+immNephila reads clonal data through `immApex::getIR()`, so its network and transport functions accept:
+
+- The output of **combineTCR()** or **combineBCR()**
+- **Seurat** or **SingleCellExperiment** objects with clonal information from `combineExpression()`
+- Plain data frames with a CDR3 column (scRepertoire, AIRR and immApex column names are recognized)
+
+The `chains` argument picks the chain to use (`"TRB"` by default, or `"TRA"`, `"Heavy"`, `"Light"`).
+
+## The Data Set
+
+We will use the scRepertoire example data derived from T cells of 4 patients with acute respiratory distress. It contains paired peripheral-blood (B) and bronchoalveolar lavage (L) samples from the 10x Cell Ranger pipeline.
+
+```{r}
+data("contig_list")
+combined.TCR <- combineTCR(contig_list,
+                           samples = c("P17B", "P17L", "P18B", "P18L",
+                                       "P19B", "P19L", "P20B", "P20L"))
+```
+
+# Building Networks
+
+`build_network()` connects CDR3 sequences whose distance falls within `threshold`. Here we build a network from the TRB chains of the lung sample of patient 17:
+
+```{r binary-network}
+g_binary <- build_network(combined.TCR["P17L"],
+                          chains = "TRB",
+                          weight_mode = "binary",
+                          threshold = 0.15,
+                          filter_v = FALSE)
+g_binary
+```
+
+With `weight_mode = "weighted"`, each edge carries a weight of 1 minus the normalized distance, so closer sequences are more strongly connected:
+
+```{r weighted-network}
+g_weighted <- build_network(combined.TCR["P17L"],
+                            chains = "TRB",
+                            weight_mode = "weighted",
+                            threshold = 0.15,
+                            filter_v = FALSE)
+g_weighted
+```
+
+Key parameters:
+
+- **`weight_mode`**: `"binary"` or `"weighted"`
+- **`threshold`**: maximum distance for an edge (0-1 for normalized metrics)
+- **`method`**: distance metric (`"normalized_levenshtein"`, `"levenshtein"` or `"hamming"`)
+- **`filter_v`**: if `TRUE`, only compare sequences that share a V gene, which is much faster on large data sets
+
+# Network Metrics
+
+`summarize_network()` computes topology summaries:
+
+```{r metrics}
+summarize_network(g_weighted,
+                  metrics = c("basic", "degree", "clustering"))
+```
+
+`public_hubs()` returns the most connected sequences, which are candidates for convergent responses:
+
+```{r hubs}
+hubs <- public_hubs(g_weighted, top_n = 5)
+hubs[, c("name", "degree", "cdr3_aa")]
+```
+
+`filter_network()` removes poorly connected nodes, which helps both plotting and community detection:
+
+```{r filter}
+g_filt <- filter_network(g_weighted, min_degree = 2)
+cat("Filtered:", vcount(g_filt), "nodes,", ecount(g_filt), "edges\n")
+```
+
+# Visualization
+
+```{r plot-network, fig.height = 6}
+plot_network(g_filt,
+             size_by = "degree",
+             title = "P17 Lung TRB Network")
+```
+
+```{r plot-degree}
+plot_degree_distribution(g_weighted)
+```
+
+```{r plot-weights}
+plot_edge_weight_distribution(g_weighted,
+                              title = "Edge Weight Distribution")
+```
+
+# Comparing Networks
+
+`compare_networks()` puts the summaries of two networks side by side. Here we compare the blood and lung repertoires of patient 17:
+
+```{r compare}
+g_blood <- build_network(combined.TCR["P17B"],
+                         chains = "TRB",
+                         threshold = 0.15,
+                         filter_v = FALSE,
+                         verbose = FALSE)
+
+compare_networks(blood = g_blood,
+                 lung = g_weighted,
+                 metrics = "basic")
+```
+
+# Multi-Resolution Community Structure
+
+PAGA (partition-based graph abstraction) summarizes a network as a coarse graph in which each node is a community and edges mark inter-community connectivity above random expectation.
+
+```{r communities}
+comm <- detect_communities(g_weighted,
+                           resolution = 1.0,
+                           objective = "modularity")
+comm
+```
+
+```{r paga}
+pg <- build_paga_graph(g_weighted,
+                       comm$membership,
+                       threshold = 0.5)
+pg
+```
+
+`multires_paga_features()` repeats this across resolutions and returns features for each:
+
+```{r multires}
+multires_paga_features(g_weighted,
+                       resolutions = c(0.1, 1.0),
+                       objective = "modularity",
+                       threshold = 0.5)
+```
+
+## Similarity-Sensitive Diversity
+
+`class_diversity()` computes Leinster-Cobbold diversity, which generalizes Hill numbers with a similarity matrix: similar sequences contribute less to diversity than equally abundant but dissimilar ones.
+
+```{r diversity}
+counts <- c(a = 10, b = 5, c = 3, d = 1)
+class_diversity(counts, q = c(0, 1, 2, Inf))
+```
+
+# Optimal Transport Between Repertoires
+
+Optimal transport compares entire repertoire distributions over a shared reference graph, without first reducing each repertoire to a few summary features.
+
+## Building a Reference Graph
+
+The reference graph pools every sequence across the samples to compare. `group.by = "sample"` uses the `sample` column that `combineTCR()` adds, so each node records which samples contain it:
+
+```{r ref-graph}
+rg <- build_reference_graph(combined.TCR[c("P17B", "P17L")],
+                            chains = "TRB",
+                            group.by = "sample",
+                            threshold = 0.15,
+                            filter_v = FALSE,
+                            verbose = FALSE)
+rg
+```
+
+## Mapping Repertoires and Computing Distances
+
+```{r ot-pipeline}
+# Transport cost between every pair of nodes in the reference graph
+dm <- compute_graph_distances(rg, sparse = FALSE)
+
+# Each repertoire as a distribution over the reference graph
+d_blood <- map_repertoire_distribution(combined.TCR["P17B"], rg, chains = "TRB")
+d_lung  <- map_repertoire_distribution(combined.TCR["P17L"], rg, chains = "TRB")
+
+w <- repertoire_wasserstein(d_blood,
+                            d_lung,
+                            dm,
+                            method = "sinkhorn",
+                            epsilon = 0.1)
+cat("Wasserstein distance (blood vs lung):", w$distance, "\n")
+```
+
+## Transport Decomposition
+
+`longitudinal_transport()` splits the transported mass into persistent clones, short-range moves to similar sequences, and long-range moves to dissimilar sequences. It is written for time points but applies to any two related repertoires, such as blood and lung here:
+
+```{r longitudinal}
+lt <- longitudinal_transport(d_blood,
+                             d_lung,
+                             dm,
+                             method = "sinkhorn",
+                             epsilon = 0.1)
+lt
+```
+
+```{r transport-features}
+transport_features(lt)
+```
+
+## Depth Robustness
+
+Normalizing each repertoire to a probability distribution removes the library-size effect, but not depth-driven distortion: a deeper sample detects more rare clones and spreads its mass over a longer tail, inflating distances even between identical repertoires. There are three controls:
+
+- **Rarefy** each sample to a common depth before mapping (`rarefy_to`, averaged over `rarefy_reps` draws)
+- **Reweight** abundances with `hill_q`: `q = 2` emphasizes abundant clones and suppresses the singleton tail
+- **Debias** the Sinkhorn cost with `debias = TRUE`, which returns the unbiased Sinkhorn divergence
+
+```{r debias}
+d_blood_q2 <- map_repertoire_distribution(combined.TCR["P17B"], rg,
+                                          chains = "TRB",
+                                          hill_q = 2)
+d_lung_q2  <- map_repertoire_distribution(combined.TCR["P17L"], rg,
+                                          chains = "TRB",
+                                          hill_q = 2)
+
+cohort_ot_matrix(list(blood = d_blood_q2, lung = d_lung_q2),
+                 dm,
+                 epsilon = 0.1,
+                 debias = TRUE)
+```
+
+`depth_sensitivity()` measures how much of a distance is a depth artifact, by rarefying one sample across a range of depths and measuring the distance back to its own full-depth distribution.
+
+# Paired-Chain Networks
+
+immNephila also builds paired-chain (alpha + beta) TCR networks in which each edge is resolved independently as alpha-driven or beta-driven. The package includes a paired example data set:
+
+```{r paired-data}
+data(nephila_paired_example)
+sub_paired <- nephila_paired_example[nephila_paired_example$sample_id == "patient_01_pre", ]
+
+g_paired <- build_network(sub_paired,
+                          chain_mode = "paired",
+                          edge_rule = "union",
+                          threshold = c(alpha = 0.15, beta = 0.15),
+                          filter_v = FALSE)
+
+# Which chain drove each edge?
+table(edge_attr(g_paired, "dominant_chain"))
+```
+
+- **`edge_rule`**: `"union"` (similar on either chain), `"intersection"` (similar on both) or `"both"` (keep all edges and tag the chain)
+- **`threshold`**: a named vector `c(alpha = ..., beta = ...)` or one value for both chains
+- **`dual_alpha`**: how to handle T cells with two alpha chains: `"min_distance"` (default) or `"dominant"`
+
+`chain_partition_consistency()` asks whether alpha-only and beta-only edges define similar communities, by clustering each separately and comparing with the adjusted Rand index:
+
+```{r chain-consistency}
+chain_partition_consistency(g_paired, resolution = 1.0)
+```
+
+For cross-patient comparisons, `build_reference_graph()` builds the topology from CDR3-beta distances and modulates edge weights by alpha-chain similarity (`seq_col_alpha`, `v_col_alpha`, `lambda`).
+
+# Exporting Networks
+
+```{r export, eval = FALSE}
+export_graphml(g_weighted, "P17L_network.graphml")
+export_edge_list(g_weighted, "P17L_edges.csv")
+```
+
+# Conclusion
+
+This has been a general overview of building and comparing repertoire similarity networks with immNephila alongside scRepertoire. If you have any questions, comments or suggestions, feel free to visit the [GitHub repository](https://github.com/BorchLab/immNephila).
+
+## Session Info
+
+```{r}
+sessionInfo()
+```

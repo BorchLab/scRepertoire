@@ -1,0 +1,289 @@
+---
+title: "Modeling Clonal Trajectories with immSterna"
+date: 'Compiled: `r format(Sys.Date(), "%B %d, %Y")`'
+output: rmarkdown::html_vignette
+theme: united
+df_print: kable
+vignette: >
+  %\VignetteIndexEntry{Modeling Clonal Trajectories with immSterna}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+<style>
+p.caption {
+  font-size: 0.9em;
+}
+</style>
+
+```{r setup, include = FALSE}
+all_times <- list()  # store the time for each chunk
+knitr::knit_hooks$set(time_it = local({
+  now <- NULL
+  function(before, options) {
+    if (before) {
+      now <<- Sys.time()
+    } else {
+      res <- difftime(Sys.time(), now, units = "secs")
+      all_times[[options$label]] <<- res
+    }
+  }
+}))
+knitr::opts_chunk$set(
+  tidy = FALSE,
+  tidy.opts = list(width.cutoff = 95),
+  message = FALSE,
+  warning = FALSE,
+  time_it = TRUE,
+  fig.width = 7,
+  fig.height = 4
+)
+
+suppressMessages(library(scRepertoire))
+suppressMessages(library(immSterna))
+```
+
+# Getting Started
+
+Longitudinal repertoire data is irregularly sampled, ragged, and varies by orders of magnitude in sequencing depth. **immSterna** decomposes the frequency trajectory of every clone into a small library of basis functions of continuous time that are shared across all clones:
+
+$$\mu_i(t) = s_i \sum_{k=1}^{K} \beta_{ik}\, b_k(t)$$
+
+Here $b_k$ is a basis curve shared by every clone, $\beta_i$ is a vector of weights on the simplex, and $s_i$ is the clone's amplitude. Shape and size are separated on purpose: $\beta_i$ says what a clone's trajectory looks like and $s_i$ says how big it is.
+
+Two engines sit behind one interface:
+
+* `engine = "sterna"` is a rebuilt model with a negative binomial count likelihood, sequencing depth as a log offset, an identifiable spline basis, and group-level tests that hold their nominal level when clones are nested within subjects.
+* `engine = "decomptcr"` reproduces the published DecompTCR code path, so a published result can be reproduced directly.
+
+immSterna handles irregular sampling without binning, and it supports B-cell receptor data through clonal lineages rather than exact sequences.
+
+More information is available at the [immSterna GitHub Repo](https://github.com/BorchLab/immSterna).
+
+## Citation
+
+immSterna is an R port and rebuild of DecompTCR. If you use immSterna, please also cite the original method:
+
+- **DecompTCR**: Shi, Nazaret and Azizi. *Nature Immunology* (2026). [doi:10.1038/s41590-026-02631-2](https://doi.org/10.1038/s41590-026-02631-2)
+
+## Installation
+
+```{r, eval = FALSE}
+devtools::install_github("BorchLab/immSterna")
+```
+
+# Integration with scRepertoire
+
+`combineTrajectories()` turns repertoire data into a `TrajectorySet`, the single representation every engine reads. It accepts the output of `combineTCR()` or `combineBCR()` directly, as well as Seurat and SingleCellExperiment objects with clonal information attached by `combineExpression()`, or a bulk long table.
+
+Nothing is inferred: every column is read because you named it, and a missing one is an error rather than a guess. For a scRepertoire list, the list names are the samples, and the sample-level time and subject come from a `sample.meta` table keyed by those names. `depth.by = "cells"` uses the number of cells with a receptor in each sample as the denominator, which is the correct one for single-cell frequencies.
+
+The scRepertoire example data (`contig_list`) pairs blood and lung samples rather than following patients over time, so the code below shows the pattern for a longitudinal cohort without running it:
+
+```{r, eval = FALSE}
+combined.TCR <- combineTCR(contig_list,
+                           samples = c("PT1_d0", "PT1_d30", "PT1_d90",
+                                       "PT2_d0", "PT2_d30", "PT2_d90"))
+
+# One row per sample, named as in combined.TCR
+meta <- data.frame(subject   = rep(c("PT1", "PT2"), each = 3),
+                   day       = rep(c(0, 30, 90), times = 2),
+                   condition = rep(c("stable", "rejecting"), each = 3),
+                   row.names = names(combined.TCR))
+
+tr <- combineTrajectories(
+  combined.TCR,
+  clone.key   = cloneKey("exact", clone.call = "CTaa", scope.by = "subject"),
+  time.by     = "day",
+  sample.meta = meta,
+  depth.by    = "cells",
+  group.by    = c("condition", "subject")
+)
+```
+
+`scope.by = "subject"` says that the same CDR3 in two subjects is two trajectories, not one. By default, `combineTrajectories()` keeps clones seen at two or more timepoints, as the published method does, and reports how many it removed; `min.timepoints = 1` keeps everything.
+
+## The Three Observation States
+
+A clone-sample pair is one of three things, and conflating the last two is the most common error in this kind of analysis:
+
+| state | meaning |
+|---|---|
+| `count > 0` | observed, carrying its depth |
+| `count == 0` inside the clone's block | looked for and not found, which is informative in proportion to depth |
+| outside the block | never sampled, contributing nothing |
+
+# Building a Trajectory Set
+
+To show the full workflow, we simulate a small cohort: six subjects, 25 clones each, sampled at five irregular time points, with three of the subjects in a "rejecting" condition that shifts usage of the first component.
+
+```{r simulate}
+tr <- simulateTrajectories(
+  n.group = 6,
+  n.clone = 25,
+  K = 3,
+  times = c(0, 30, 90, 180, 365),
+  condition = rep(c("stable", "rejecting"), each = 3),
+  condition.effect = c(1.2, 0, 0),
+  seed = 1
+)
+tr
+```
+
+# Fitting
+
+`runSterna()` fits the decomposition. `lambda` (the smoothing weight) and `seed` have no defaults: a factorization of this kind is only weakly identified, so an unseeded fit is not reproducible, and bases fitted at two different smoothing weights are two different estimates.
+
+```{r fit}
+fit <- runSterna(tr,
+                 n.basis = 3,
+                 lambda = 0.1,
+                 seed = 1)
+fit
+```
+
+Counts enter a negative binomial likelihood with each sample's depth as a log offset. A clone missing from a shallow sample costs almost nothing, while the same absence from a deep sample is strong evidence. The per-clone shape weights and amplitudes are random effects, integrated out by the Laplace approximation.
+
+# Visualizing the Decomposition
+
+`plotBasis()` shows the shared basis curves over continuous time:
+
+```{r basis}
+plotBasis(fit)
+```
+
+`plotTrajectory()` overlays the fitted mean trajectory on the observed frequencies for the largest clones:
+
+```{r trajectories, fig.height = 5}
+plotTrajectory(fit, top = 6)
+```
+
+`plotWeightHeatmap()` shows each clone's weights across the components:
+
+```{r heatmap, fig.height = 5}
+plotWeightHeatmap(fit)
+```
+
+`plotCloneFlow()` shows how the top clones distribute across components:
+
+```{r flow}
+plotCloneFlow(fit, top = 30)
+```
+
+Every plotting function takes `export.table = TRUE` and returns the data it would have drawn, so the numbers behind a panel can be checked directly.
+
+## What the Basis Does and Does Not Identify
+
+A shared non-negative decomposition with simplex weights is identified only up to the convex hull of the weights that actually occur. Two quite different-looking sets of basis curves can produce the same mean trajectory for every clone. In simulation, mean trajectories are recovered at a log-scale correlation of 0.93 and amplitudes at 0.96, while the worst-matched individual basis component can be recovered poorly. **Read the fitted trajectories with confidence; read an individual component with care.**
+
+When the model is given more components than the data support, the weights can collapse onto the prior mean. `runSterna()` warns when that happens.
+
+# Choosing a Component Count
+
+`selectK()` splits the groups into folds, fits the shared parameters without each fold, and scores that fold's clones with each clone's weights and amplitude integrated out. Every clone is scored once, by a basis fitted without its own group. The difference $D_K - D_1$ is what an extra component bought.
+
+```{r selectk}
+curve <- selectK(tr,
+                 n.basis = 1:3,
+                 lambda = 0.1,
+                 seed = 1,
+                 nest.by = ".block",
+                 n.fold = 3,
+                 n.start = 1)
+curve[, c("n.basis", "delta", "se", "p.value", "collapsed", "selected")]
+```
+
+Six subjects is too few for a reliable choice; in practice, more groups (subjects) buy much more power than more clones per group, and the number of distinct sampling times caps how many components the design can tell apart.
+
+`basisStability()` answers a different question: having chosen `K`, do the components come back on a refit? Components are matched by solving an assignment problem on their correlations, never by label.
+
+```{r stability}
+basisStability(tr,
+               n.basis = 2:3,
+               lambda = 0.1,
+               seed = 1,
+               n.seed = 3)
+```
+
+Read `worst.component` before quoting an individual component: a high median with a low worst means most components reproduce and one does not. Stability measures how well identified the decomposition is, not whether it is real, so it cannot be used to choose `K`.
+
+# Merging and Assigning Clones
+
+A decomposition fitted with more components than the data support ends up with near-duplicates. `mergeBases()` combines correlated components, and `mergeError()` reports the largest relative change in any clone's mean trajectory caused by the merge:
+
+```{r merge}
+merged <- mergeBases(fit,
+                     method = "correlation",
+                     height = 0.3)
+mergeError(merged)
+```
+
+`assignClones()` turns each clone's weight vector into a component membership:
+
+```{r assign}
+assigned <- assignClones(fit, method = "dominant")
+table(assigned$component)
+```
+
+`"dominant"` is the default and the only rule that partitions the clones. `"knee"` reproduces the published step, which gives each component its own cutoff, so a clone can belong to several components or to none.
+
+# Testing Enrichment
+
+`testEnrichment()` tests whether component usage differs between conditions:
+
+```{r enrich}
+res <- testEnrichment(fit,
+                      condition = "condition",
+                      nest.by = ".block",
+                      seed = 1,
+                      n.perm = 999)
+res[, c("component", "group1", "group2", "p.value", "p.adjusted")]
+```
+
+`nest.by` has no default. Clones are nested in subjects, so a test that treats them as independent observations has a false-positive rate far above its nominal level. The permutation is over subjects, which keeps each subject's clones together. `method = "clone"` is available to reproduce a clone-level analysis, and warns about the error rate it carries.
+
+# B-cell Lineages
+
+Somatic hypermutation fragments one B-cell lineage into many exact sequences, so a trajectory built on exact sequences would split one clone's history into pieces. `callLineages()` calls lineages first, pooling every timepoint within a subject, and names each lineage by a hash of its member sequences so names are reproducible across runs. The lineage column is then used as the clone identity with `cloneKey("column", ...)`:
+
+```{r lineage, eval = FALSE}
+called <- callLineages(contigs,
+                       junction.by = "junction",
+                       v.by = "v_call",
+                       j.by = "j_call",
+                       scope.by = "subject",
+                       method = "scoper")
+
+tr.bcr <- combineTrajectories(
+  called,
+  clone.key = cloneKey("column",
+                       clone.call = "lineage",
+                       scope.by = "subject"),
+  time.by = "day",
+  sample.by = "sample",
+  depth.by = "depth",
+  count.by = "count",
+  group.by = "subject"
+)
+```
+
+# Reproducing DecompTCR
+
+To reproduce a published DecompTCR analysis, use the faithful engine. Its joint log density, gradient and optimizer path are checked pointwise against the published model. `lambda` is an error for this engine, because the published model has no penalty on its basis.
+
+```{r faithful, eval = FALSE}
+fit.decomp <- runSterna(tr,
+                        n.basis = 10,
+                        seed = 1,
+                        engine = "decomptcr")
+```
+
+# Conclusion
+
+This has been a general overview of modeling clonal trajectories with immSterna alongside scRepertoire. If you have any questions, comments or suggestions, feel free to visit the [GitHub repository](https://github.com/BorchLab/immSterna).
+
+## Session Info
+
+```{r}
+sessionInfo()
+```

@@ -1,0 +1,270 @@
+---
+title: "Removing Barcode Hopping with vdjHopper"
+date: 'Compiled: `r format(Sys.Date(), "%B %d, %Y")`'
+output: rmarkdown::html_vignette
+theme: united
+df_print: kable
+vignette: >
+  %\VignetteIndexEntry{Removing Barcode Hopping with vdjHopper}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+<style>
+p.caption {
+  font-size: 0.9em;
+}
+</style>
+
+```{r setup, include = FALSE}
+all_times <- list()
+knitr::knit_hooks$set(time_it = local({
+  now <- NULL
+  function(before, options) {
+    if (before) {
+      now <<- Sys.time()
+    } else {
+      res <- difftime(Sys.time(), now, units = "secs")
+      all_times[[options$label]] <<- res
+    }
+  }
+}))
+knitr::opts_chunk$set(
+  tidy = FALSE,
+  tidy.opts = list(width.cutoff = 95),
+  message = FALSE,
+  warning = FALSE,
+  time_it = TRUE
+)
+
+has_vdjHopper <- requireNamespace("vdjHopper", quietly = TRUE)
+if (has_vdjHopper) {
+  suppressMessages(library(vdjHopper))
+}
+suppressMessages(library(scRepertoire))
+```
+
+## Introduction
+
+Single-cell V(D)J libraries from several samples are usually pooled and sequenced on the same flow cell. On patterned flow cells, a small fraction of reads can pick up the sample index of a different library, an effect known as **barcode hopping** or **index switching**. A hopped read keeps its original cell barcode and UMI, so in the receiving sample it either adds to a real cell with the same barcode or, more often, forms a **phantom cell** that carries a clonotype from a completely different sample.
+
+For repertoire analysis, phantom cells cause specific problems:
+
+* Clones look **shared between samples**, or even between individuals, inflating clonal overlap.
+* Clonal tracking across time points or tissues picks up false matches.
+* Clone sizes and diversity estimates are distorted in the receiving sample.
+
+[vdjHopper](https://github.com/BorchLab/vdjHopper) finds and removes this contamination. It uses the fact that a cell barcode plus UMI (a **cellUMI**) is essentially unique to one library:
+
+1. It reads the `CB`/`UB` tags and contig assignments from each sample's Cell Ranger `all_contig.bam`.
+2. It finds cellUMIs that appear in more than one sample.
+3. If one sample holds at least `contamination_threshold` of a cellUMI's reads, the cellUMI is kept there and removed from the others. Otherwise it is removed everywhere.
+4. It carries the removals through to contigs, cells and (optionally) raw FASTQ files.
+
+The cleaned output is standard 10x `filtered_contig_annotations`, so it goes straight into `combineTCR()`, `combineBCR()` and `loadContigs()`.
+
+## Installation
+
+```{r eval = FALSE}
+if (!require("BiocManager", quietly = TRUE))
+    install.packages("BiocManager")
+
+BiocManager::install("BorchLab/vdjHopper")
+```
+
+## Example Data
+
+vdjHopper includes a small synthetic dataset: three samples (`S1`, `S2`, `S3`) built from real 10x TCR contigs, with simulated reads and **known barcode hopping**. It has:
+
+* **Resolvable** events, where an entire donor cell hops into the next sample with 1 read per UMI.
+* **Ambiguous** events, where two UMIs are shared with similar read counts.
+* Three genuine **barcode collisions**, where two real cells share a cell barcode but not their UMIs. These must not be flagged.
+
+`loadExampleData()` copies the data into a temporary directory with the same layout as a Cell Ranger VDJ run:
+
+```{r load_example, eval = has_vdjHopper}
+ex <- loadExampleData()
+list.files(ex$vdj_dir, recursive = TRUE)
+
+# The injected ground truth
+table(ex$truth$type, ex$truth$expected_removal)
+```
+
+## Running vdjHopper
+
+Point `runDecontamination()` at a directory with one Cell Ranger VDJ output per sample (`<sample>/outs/all_contig.bam` and `<sample>/outs/filtered_contig_annotations.csv`). You can also pass a named vector of BAM files with `contigs =`.
+
+```{r run_decon, eval = has_vdjHopper}
+res <- runDecontamination(ex$vdj_dir,
+                          contamination_threshold = 0.8)
+res
+```
+
+The result holds the raw contig tables (`res$contigs_raw`) and the cleaned ones (`res$contigs`), which are named lists ready for scRepertoire.
+
+## Quality Control
+
+### Per-Sample Summary
+
+```{r qc_summary, eval = has_vdjHopper}
+summarizeContamination(res)
+```
+
+```{r qc_summary_plot, eval = has_vdjHopper, fig.width = 7, fig.height = 3}
+plotContaminationSummary(res)
+```
+
+### Direction of Hopping
+
+`hoppingMatrix()` and `plotHoppingMatrix()` count hopped cellUMIs by the sample they came from (rows) and the sample they were removed from (columns):
+
+```{r qc_matrix, eval = has_vdjHopper, fig.width = 5, fig.height = 4}
+plotHoppingMatrix(res)
+```
+
+### Choosing a Threshold
+
+For each shared cellUMI, `plotSwapFraction()` shows the fraction of its reads in the dominant sample. True hopping events pile up near 1. Values near `1 / n_samples` cannot be assigned to a source. Choose a `contamination_threshold` that separates the two groups.
+
+```{r qc_swap, eval = has_vdjHopper, fig.width = 6, fig.height = 4}
+plotSwapFraction(res)
+```
+
+## Using Cleaned Contigs in scRepertoire
+
+The cleaned contig list goes directly into `combineTCR()`. To see the effect, we combine both the raw and the cleaned contigs:
+
+```{r combine, eval = has_vdjHopper}
+combined.raw <- combineTCR(res$contigs_raw,
+                           samples = names(res$contigs_raw))
+
+combined.clean <- combineTCR(res$contigs,
+                             samples = names(res$contigs))
+
+# Number of cells per sample before and after cleaning
+rbind(raw = sapply(combined.raw, nrow),
+      clean = sapply(combined.clean, nrow))
+```
+
+### Shared Clones Between Samples
+
+In this dataset, every clone that looks shared between samples comes from barcode hopping. `clonalOverlap()` with `method = "raw"` counts the clones shared between each pair of samples:
+
+```{r overlap_raw, eval = has_vdjHopper, fig.width = 5, fig.height = 4}
+clonalOverlap(combined.raw,
+              clone.call = "strict",
+              method = "raw") +
+  ggplot2::ggtitle("Before vdjHopper")
+```
+
+```{r overlap_clean, eval = has_vdjHopper, fig.width = 5, fig.height = 4}
+clonalOverlap(combined.clean,
+              clone.call = "strict",
+              method = "raw") +
+  ggplot2::ggtitle("After vdjHopper")
+```
+
+### Clonal Composition
+
+Removing phantom cells also changes the clone counts within each sample:
+
+```{r quant, eval = has_vdjHopper, fig.width = 7, fig.height = 3.5}
+quant.raw <- clonalQuant(combined.raw,
+                         clone.call = "strict",
+                         export.table = TRUE)
+quant.clean <- clonalQuant(combined.clean,
+                           clone.call = "strict",
+                           export.table = TRUE)
+
+quant <- rbind(data.frame(quant.raw, data = "raw"),
+               data.frame(quant.clean, data = "cleaned"))
+quant$data <- factor(quant$data, levels = c("raw", "cleaned"))
+
+ggplot2::ggplot(quant, ggplot2::aes(x = values, y = contigs, fill = data)) +
+  ggplot2::geom_col(position = "dodge") +
+  ggplot2::scale_fill_manual(values = c(raw = "grey60", cleaned = "#2166ac")) +
+  ggplot2::labs(x = NULL, y = "Unique clones", fill = NULL) +
+  ggplot2::theme_classic()
+```
+
+### Loading from Disk
+
+To keep the standard `loadContigs()` workflow, write the cleaned tables to disk with `cleanContigs()`, which puts them in the same layout Cell Ranger uses:
+
+```{r load_disk, eval = has_vdjHopper}
+cell.umis <- extractCellUMIs(ex$bams)
+removals <- resolveContaminants(identifyContaminants(cell.umis))
+
+out.dir <- file.path(tempdir(), "vdjHopper_contigs")
+cleaned <- cleanContigs(cell.umis,
+                        removals,
+                        ex$contigs,
+                        output_dir = out.dir)
+
+contig.list <- loadContigs(input = out.dir,
+                           format = "10X")
+names(contig.list)
+```
+
+## Flagging Phantom Cells in Single-Cell Objects
+
+Phantom cells are also present in the gene-expression library, because the same barcodes were called as cells. `getCellHopping()` returns one row per cell, keyed `<sample>_<barcode>`, the same barcode format used by `combineTCR()` and `combineExpression()`:
+
+```{r cell_meta, eval = has_vdjHopper}
+hop <- getCellHopping(res)
+head(hop[order(-hop$frac_removed), ])
+
+table(sample = hop$sample,
+      phantom = hop$all_contigs_removed)
+```
+
+You can add the table to a Seurat object (or the `colData()` of a `SingleCellExperiment`) to flag, inspect or remove these barcodes before calling `combineExpression()`:
+
+```{r seurat, eval = FALSE}
+seurat.obj <- Seurat::AddMetaData(seurat.obj, metadata = hop)
+
+# Remove phantom cells before attaching clones
+seurat.obj <- subset(seurat.obj, subset = all_contigs_removed %in% c(FALSE, NA))
+
+seurat.obj <- combineExpression(combined.clean,
+                                seurat.obj,
+                                clone.call = "strict")
+```
+
+## Optional: Recovering Missing Chains
+
+Cells often have only one chain detected. `pairChains()` estimates chain-pair frequencies from fully paired cells with an Expectation-Maximization algorithm, and imputes a missing partner only when it has been seen with that chain in several paired cells (`min_support`) with high posterior probability (`min_posterior`):
+
+```{r pair, eval = has_vdjHopper}
+pairs <- pairChains(res$contigs,
+                    chain_type = "TCR")
+table(pairs$status)
+```
+
+With `output = "contigs"`, the imputed chains are added to the contig tables (flagged `imputed = TRUE`, with 0 UMIs) so they can be combined as usual:
+
+```{r pair_contigs, eval = has_vdjHopper}
+paired.contigs <- pairChains(res$contigs,
+                             output = "contigs")
+
+combined.paired <- combineTCR(paired.contigs,
+                              samples = names(paired.contigs))
+```
+
+## Optional: Cleaning Raw FASTQ Files
+
+If you would rather rerun `cellranger vdj` on decontaminated reads, give `fastq_dir` and `output_dir`. Every read of a removed cellUMI is dropped from all of the sample's FASTQ files (R1, R2, ...), so mates stay in sync:
+
+```{r fastq, eval = FALSE}
+runDecontamination("path/to/vdj",
+                   fastq_dir = "path/to/fastqs",
+                   output_dir = "path/to/output")
+```
+
+For more details, including IgBLAST re-annotation of contigs, see the [vdjHopper repository](https://github.com/BorchLab/vdjHopper).
+
+## Session Info
+
+```{r}
+sessionInfo()
+```
