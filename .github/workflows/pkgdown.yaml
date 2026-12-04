@@ -2,8 +2,8 @@
 # where Netlify serves it at https://www.borch.dev/uploads/scRepertoire/
 # Modeled on the BorchLab/bHIVE pkgdown workflow.
 #
-# Requires the WEBSITE_DEPLOY_TOKEN secret: a token with write access to
-# ncborcherding/borcherding.
+# Needs a token with write access to ncborcherding/borcherding: either the
+# WEBSITE_DEPLOY_TOKEN secret, or the pre-existing ORG_PAT as a fallback.
 on:
   push:
     branches: [devel]
@@ -44,6 +44,7 @@ jobs:
             BorchLab/immGLIPH
             BorchLab/immSterna
             BorchLab/immNephila
+            BorchLab/vdjHopper
             BorchLab/escape
             kalaga27/tcrpheno
             bioc::dandelionR
@@ -101,5 +102,7 @@ jobs:
           branch: master
           folder: docs
           target-folder: static/uploads/scRepertoire
-          token: ${{ secrets.WEBSITE_DEPLOY_TOKEN }}
+          # Prefers a dedicated token; falls back to the org PAT that already
+          # exists on this repo, so the deploy is not blocked on minting a new one.
+          token: ${{ secrets.WEBSITE_DEPLOY_TOKEN || secrets.ORG_PAT }}
           clean: true

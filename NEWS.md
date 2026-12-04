@@ -1,3 +1,26 @@
+# scRepertoire VERSION 2.11.1
+
+## UNDERLYING CHANGES
+
+* Adopted the Bioconductor version lineage. Bioconductor 3.24 was released on
+  2026-11-25, and its release tooling bumped `git.bioconductor.org` to 2.11.0 on
+  `devel` and 2.10.0 on `RELEASE_3_24`. Those commits had never been merged back
+  to GitHub, so the GitHub `devel` branch was still numbered 2.9.5 and two devel
+  cycles behind. GitHub and Bioconductor now agree.
+* Added the GitHub repository to `URL`, which previously listed only the
+  documentation site and so left the Bioconductor landing page without a source
+  link.
+
+## DOCUMENTATION
+
+* Added pkgdown articles for `immSterna`, `immNephila` and `vdjHopper`, and
+  expanded the `immReferent` article.
+* The pkgdown site is now built and deployed automatically on every push to
+  `devel`, to <https://www.borch.dev/uploads/scRepertoire/>.
+* Added `vdjHopper` to the site build's package list. It was listed as an article
+  but never installed for the build, so that article would have published with
+  every code chunk silently skipped.
+
 # scRepertoire VERSION 2.9.5
 
 ## BUG FIXES

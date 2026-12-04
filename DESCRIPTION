@@ -1,6 +1,6 @@
 Package: scRepertoire
 Title: A toolkit for single-cell immune receptor profiling
-Version: 2.11.0
+Version: 2.11.1
 Authors@R: c(
     person(given = "Nick", family = "Borcherding", role = c("aut", "cre"), email = "ncborch@gmail.com"), 
     person(given = "Qile", family = "Yang", role = c("aut"), email = "qile.yang@berkeley.edu"), 
@@ -56,7 +56,8 @@ Config/testthat/edition: 3
 Language: en-US
 LinkingTo: 
     Rcpp
-URL: https://www.borch.dev/uploads/scRepertoire/
+URL: https://www.borch.dev/uploads/scRepertoire/,
+    https://github.com/BorchLab/scRepertoire
 BugReports: https://github.com/BorchLab/scRepertoire/issues
 Roxygen: list(markdown = TRUE)
 Config/roxygen2/version: 8.0.0
