@@ -67,7 +67,6 @@ Parameters for ```getIMGT()```
 
 * **species** One or two word designation of species. Currently supporting: "human", "mouse", "rat", "rabbit", "rhesus monkey", "sheep", "pig", "platypus", "alpaca", "dog", "chicken", and "ferret"
 * **chain** Sequence chain to access
-* **frame** Designation for "all", "inframe" or "inframe+gap"
 * **region** Sequence gene loci to access
 * **sequence.type** Type of sequence - "aa" for amino acid or "nt" for nucleotide
 
@@ -76,7 +75,6 @@ Here, we will use the ```getIMGT()``` function to get the amino acid sequences f
 ```{r }
 TRBV_aa <- getIMGT(species = "human",
                    chain = "TRB",
-                   frame = "inframe",
                    region = "v",
                    sequence.type = "aa") 
 

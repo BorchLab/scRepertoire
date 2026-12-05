@@ -494,7 +494,7 @@ If HLA typing data is available, you can test associations between metaclone mem
 
 ```{r}
 # First run metaclonotypist
-metaclones <- runMetaclonotypist(scRep_example, return_seurat = FALSE)
+metaclones <- runMetaclonotypist(scRep_example, return_input = FALSE)
 
 # Create mock HLA data (replace with real HLA typing data)
 hla_data <- data.frame(

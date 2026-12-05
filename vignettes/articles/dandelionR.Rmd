@@ -261,7 +261,9 @@ The next step is to project the pseudotime and the branch probability informatio
 ```{r}
 cdata <- projectPseudotimeToCell(milo_object, 
                                  pb.milo, 
-                                 branch.tips)
+                                 value_key = c("pseudotime", 
+                                               "CD8+T", 
+                                               "CD4+T"))
 ```
 
 ### Visualise the trajectory data on a per cell basis
