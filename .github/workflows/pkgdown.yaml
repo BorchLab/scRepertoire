@@ -2,8 +2,10 @@
 # where Netlify serves it at https://www.borch.dev/uploads/scRepertoire/
 # Modeled on the BorchLab/bHIVE pkgdown workflow.
 #
-# Needs a token with write access to ncborcherding/borcherding: either the
-# WEBSITE_DEPLOY_TOKEN secret, or the pre-existing ORG_PAT as a fallback.
+# Pushes with a write-scoped SSH deploy key registered on
+# ncborcherding/borcherding ("scRepertoire pkgdown deploy", added 2026-12-05),
+# whose private half lives in the WEBSITE_DEPLOY_KEY secret. The older ORG_PAT
+# was rejected with a 401 and is no longer used.
 on:
   push:
     branches: [devel]
@@ -28,29 +30,28 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Fail fast if the deploy token cannot push to the website repo, rather
-      # than after a full site build.
-      - name: Verify deploy token
+      # Fail fast if the deploy key cannot reach the website repo, rather than
+      # after a full site build.
+      - name: Verify deploy key
         env:
-          DEPLOY_TOKEN: ${{ secrets.WEBSITE_DEPLOY_TOKEN || secrets.ORG_PAT }}
+          DEPLOY_KEY: ${{ secrets.WEBSITE_DEPLOY_KEY }}
         run: |
           set -euo pipefail
-          if [ -z "${DEPLOY_TOKEN:-}" ]; then
-            echo "::error::Neither WEBSITE_DEPLOY_TOKEN nor ORG_PAT is set on this repository."
+          if [ -z "${DEPLOY_KEY:-}" ]; then
+            echo "::error::WEBSITE_DEPLOY_KEY is not set on this repository."
+            echo "::error::Add the private half of the 'scRepertoire pkgdown deploy' key with: gh secret set WEBSITE_DEPLOY_KEY -R BorchLab/scRepertoire < id_ed25519"
             exit 1
           fi
-          resp=$(curl -fsS -H "Authorization: Bearer $DEPLOY_TOKEN" \
-                      -H "Accept: application/vnd.github+json" \
-                      https://api.github.com/repos/ncborcherding/borcherding) || {
-            echo "::error::The deploy token could not read ncborcherding/borcherding (missing, expired, or wrong scope)."
-            exit 1
-          }
-          push=$(printf '%s' "$resp" | tr -d ' \n' | grep -o '"push":[a-z]*' | head -1 || true)
-          echo "ncborcherding/borcherding -> ${push:-no permissions field}"
-          if [ "$push" != '"push":true' ]; then
-            echo "::error::The deploy token cannot push to ncborcherding/borcherding. Add a WEBSITE_DEPLOY_TOKEN secret with write access to that repo (BorchLab/bHIVE already has one)."
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/pkgdown_deploy
+          chmod 600 ~/.ssh/pkgdown_deploy
+          ssh-keyscan -t ed25519,rsa github.com >> ~/.ssh/known_hosts 2>/dev/null
+          if ! GIT_SSH_COMMAND="ssh -i ~/.ssh/pkgdown_deploy -o IdentitiesOnly=yes" \
+                 git ls-remote git@github.com:ncborcherding/borcherding.git master >/dev/null; then
+            echo "::error::The deploy key cannot reach ncborcherding/borcherding: it was removed from that repo's deploy keys, or the stored secret is malformed."
             exit 1
           fi
+          echo "Deploy key reaches ncborcherding/borcherding."
 
       # The articles under vignettes/articles knit against the full example
       # Seurat object (~240 MB), which is too large for the repo. It is fetched
@@ -157,7 +158,6 @@ jobs:
           branch: master
           folder: docs
           target-folder: static/uploads/scRepertoire
-          # Prefers a dedicated token; falls back to the org PAT that already
-          # exists on this repo, so the deploy is not blocked on minting a new one.
-          token: ${{ secrets.WEBSITE_DEPLOY_TOKEN || secrets.ORG_PAT }}
+          # Write-scoped deploy key on ncborcherding/borcherding.
+          ssh-key: ${{ secrets.WEBSITE_DEPLOY_KEY }}
           clean: true
