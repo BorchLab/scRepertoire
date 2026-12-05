@@ -20,8 +20,69 @@ jobs:
       cancel-in-progress: false
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
+      # Full 30,000-cell example Seurat object, archived on Zenodo
+      # (10.5281/zenodo.18187313). If a new version is deposited, update the
+      # URL and the checksum together.
+      SCREP_DATA_URL: https://zenodo.org/records/18187313/files/scRep_example_full.rds?download=1
+      SCREP_DATA_MD5: 393ae8b9dbf955ed7f47f89fb76baca3
     steps:
       - uses: actions/checkout@v4
+
+      # Fail fast if the deploy token cannot push to the website repo, rather
+      # than after a full site build.
+      - name: Verify deploy token
+        env:
+          DEPLOY_TOKEN: ${{ secrets.WEBSITE_DEPLOY_TOKEN || secrets.ORG_PAT }}
+        run: |
+          set -euo pipefail
+          if [ -z "${DEPLOY_TOKEN:-}" ]; then
+            echo "::error::Neither WEBSITE_DEPLOY_TOKEN nor ORG_PAT is set on this repository."
+            exit 1
+          fi
+          resp=$(curl -fsS -H "Authorization: Bearer $DEPLOY_TOKEN" \
+                      -H "Accept: application/vnd.github+json" \
+                      https://api.github.com/repos/ncborcherding/borcherding) || {
+            echo "::error::The deploy token could not read ncborcherding/borcherding (missing, expired, or wrong scope)."
+            exit 1
+          }
+          push=$(printf '%s' "$resp" | tr -d ' \n' | grep -o '"push":[a-z]*' | head -1 || true)
+          echo "ncborcherding/borcherding -> ${push:-no permissions field}"
+          if [ "$push" != '"push":true' ]; then
+            echo "::error::The deploy token cannot push to ncborcherding/borcherding. Add a WEBSITE_DEPLOY_TOKEN secret with write access to that repo (BorchLab/bHIVE already has one)."
+            exit 1
+          fi
+
+      # The articles under vignettes/articles knit against the full example
+      # Seurat object (~240 MB), which is too large for the repo. It is fetched
+      # here -- BEFORE the slow dependency install -- so a bad URL or a changed
+      # deposit fails in seconds rather than after half an hour.
+      - name: Cache example Seurat object
+        id: example-data
+        uses: actions/cache@v4
+        with:
+          path: vignettes/articles/scRep_example_full.rds
+          key: scRep-example-full-${{ env.SCREP_DATA_MD5 }}
+
+      - name: Download example Seurat object
+        if: steps.example-data.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          if ! curl -fsSL --retry 3 --retry-connrefused \
+                 -o vignettes/articles/scRep_example_full.rds "$SCREP_DATA_URL"; then
+            echo "::error::Could not fetch the example Seurat object from $SCREP_DATA_URL"
+            echo "::error::Check the Zenodo record (10.5281/zenodo.18187313) and update SCREP_DATA_URL."
+            exit 1
+          fi
+
+      - name: Verify example Seurat object
+        run: |
+          set -euo pipefail
+          echo "$SCREP_DATA_MD5  vignettes/articles/scRep_example_full.rds" | md5sum -c - || {
+            echo "::error::Checksum mismatch -- the Zenodo deposit changed, or the download was truncated."
+            echo "::error::Update SCREP_DATA_MD5 to match the current file."
+            exit 1
+          }
+          ls -lh vignettes/articles/scRep_example_full.rds
 
       - uses: r-lib/actions/setup-pandoc@v2
 
@@ -83,12 +144,6 @@ jobs:
             any::lme4
             any::digest
           needs: website
-
-      - name: Download example Seurat object
-        run: |
-          curl -fsSL --retry 3 \
-            -o vignettes/articles/scRep_example_full.rds \
-            https://www.borch.dev/uploads/data/scRep_example_full.rds
 
       - name: Build pkgdown site
         run: |
