@@ -26,6 +26,8 @@ jobs:
       # (10.5281/zenodo.18187313). If a new version is deposited, update the
       # URL and the checksum together.
       SCREP_DATA_URL: https://zenodo.org/records/18187313/files/scRep_example_full.rds?download=1
+      # Same bytes by a different route, tried if the first 504s.
+      SCREP_DATA_URL_ALT: https://zenodo.org/api/records/18187313/files/scRep_example_full.rds/content
       SCREP_DATA_MD5: 393ae8b9dbf955ed7f47f89fb76baca3
     steps:
       - uses: actions/checkout@v4
@@ -57,9 +59,14 @@ jobs:
       # Seurat object (~240 MB), which is too large for the repo. It is fetched
       # here -- BEFORE the slow dependency install -- so a bad URL or a changed
       # deposit fails in seconds rather than after half an hour.
-      - name: Cache example Seurat object
+      # restore/save are split, rather than using actions/cache, because that
+      # action only persists its cache when the whole job succeeds -- so a
+      # failure in any later article threw away a good 240 MB download and
+      # sent the next run back to Zenodo. Saving right after verification
+      # instead means Zenodo is contacted once per deposit.
+      - name: Restore example Seurat object
         id: example-data
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: vignettes/articles/scRep_example_full.rds
           key: scRep-example-full-${{ env.SCREP_DATA_MD5 }}
@@ -68,12 +75,19 @@ jobs:
         if: steps.example-data.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
-          if ! curl -fsSL --retry 3 --retry-connrefused \
-                 -o vignettes/articles/scRep_example_full.rds "$SCREP_DATA_URL"; then
-            echo "::error::Could not fetch the example Seurat object from $SCREP_DATA_URL"
-            echo "::error::Check the Zenodo record (10.5281/zenodo.18187313) and update SCREP_DATA_URL."
-            exit 1
-          fi
+          for url in "$SCREP_DATA_URL" "$SCREP_DATA_URL_ALT"; do
+            echo "Fetching $url"
+            if curl -fL --no-progress-meter \
+                 --retry 5 --retry-delay 20 --retry-connrefused \
+                 --connect-timeout 30 --speed-limit 1024 --speed-time 120 \
+                 -o vignettes/articles/scRep_example_full.rds "$url"; then
+              exit 0
+            fi
+            echo "::warning::Could not fetch the example Seurat object from $url"
+          done
+          echo "::error::Zenodo did not serve the example Seurat object on any attempt (record 10.5281/zenodo.18187313)."
+          echo "::error::If the record is intact this is a transient Zenodo outage -- re-run the job. If the deposit changed, update SCREP_DATA_URL and SCREP_DATA_MD5."
+          exit 1
 
       - name: Verify example Seurat object
         run: |
@@ -85,11 +99,21 @@ jobs:
           }
           ls -lh vignettes/articles/scRep_example_full.rds
 
+      # Persisted here, before the long build, so it survives a later failure.
+      - name: Save example Seurat object to cache
+        if: steps.example-data.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: vignettes/articles/scRep_example_full.rds
+          key: scRep-example-full-${{ env.SCREP_DATA_MD5 }}
+
       # immcantation.Rmd pulls IMGT-gapped germline references through
       # immReferent, which caches them here. Restoring the cache keeps the
       # build off IMGT's servers; bump the key to refresh the references.
-      - name: Cache IMGT germline references
-        uses: actions/cache@v4
+      # Split restore/save for the same reason as the Seurat object above.
+      - name: Restore IMGT germline references
+        id: imgt-cache
+        uses: actions/cache/restore@v4
         with:
           path: ~/.immReferent
           key: imgt-germlines-v1
@@ -159,6 +183,26 @@ jobs:
         run: |
           pkgdown::build_site_github_pages(new_process = FALSE, install = FALSE)
         shell: Rscript {0}
+
+      # The references are fetched partway through the build, so this runs even
+      # when a later article fails -- otherwise the download is thrown away.
+      - name: Check for IMGT germline references
+        if: always()
+        id: imgt-present
+        run: |
+          set -euo pipefail
+          if [ -n "$(ls -A "$HOME/.immReferent" 2>/dev/null)" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Save IMGT germline references to cache
+        if: always() && steps.imgt-cache.outputs.cache-hit != 'true' && steps.imgt-present.outputs.present == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.immReferent
+          key: imgt-germlines-v1
 
       - name: Deploy to borch.dev website repo
         uses: JamesIves/github-pages-deploy-action@v4.7.3
