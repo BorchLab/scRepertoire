@@ -126,8 +126,19 @@ jobs:
 
       # The articles under vignettes/articles load many packages that are
       # not in DESCRIPTION, so they are listed here.
+      #
+      # ggpubr is not loaded by any article: immunarch's vis_bar()/vis_box()
+      # hard-stop without it, and immunarch.Rmd reaches vis_bar() through
+      # vis() on homeo, gene-usage and diversity objects. It sits in
+      # immunarch's Suggests, which pak does not install for an any:: ref.
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
+          # Without this the package library is saved in a post-job step that
+          # never runs when the job fails, so every failed run rebuilt the same
+          # 85 packages from source -- 44 minutes of the 97 it took to reach
+          # the first article. 'always' switches the action to a mid-job
+          # cache/save, the same fix applied to the two caches above.
+          cache: always
           extra-packages: |
             any::pkgdown
             local::.
@@ -152,6 +163,7 @@ jobs:
             bioc::ggtree
             any::Seurat
             any::immunarch
+            any::ggpubr
             any::alakazam
             any::shazam
             any::scoper
