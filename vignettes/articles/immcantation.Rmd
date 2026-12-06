@@ -349,9 +349,28 @@ This involves two main goals:
 
 ## Reconstructing Germline Sequences (`createGermlines`)
 
+`createGermlines()` needs the IMGT-gapped germline references. Rather than
+assume a local copy of the IMGT database, we pull them with
+`immReferent::getIMGT()` and write them out using the file-naming scheme
+`readIMGT()` expects (`imgt_<species>_<locus><segment>.fasta`). `immReferent`
+caches its downloads, so IMGT is only contacted once per machine.
+
 ```{r}
+germline_dir <- file.path(tempdir(), "imgt", "human", "vdj")
+dir.create(germline_dir, recursive = TRUE, showWarnings = FALSE)
+
+for (locus in c("IGHV", "IGHD", "IGHJ", "IGKV", "IGKJ", "IGLV", "IGLJ")) {
+  Biostrings::writeXStringSet(
+    immReferent::getIMGT(species = "human",
+                         gene = locus,
+                         type = "NUC",
+                         suppressMessages = TRUE),
+    file.path(germline_dir, paste0("imgt_human_", locus, ".fasta")))
+}
+
 # Read in IMGT-gapped sequences
-references = readIMGT(dir = "~/share/germlines/imgt/human/vdj")
+references <- readIMGT(dir = germline_dir)
+
 results_db <- createGermlines(results_db, 
                               reference = references)
 

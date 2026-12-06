@@ -85,6 +85,15 @@ jobs:
           }
           ls -lh vignettes/articles/scRep_example_full.rds
 
+      # immcantation.Rmd pulls IMGT-gapped germline references through
+      # immReferent, which caches them here. Restoring the cache keeps the
+      # build off IMGT's servers; bump the key to refresh the references.
+      - name: Cache IMGT germline references
+        uses: actions/cache@v4
+        with:
+          path: ~/.immReferent
+          key: imgt-germlines-v1
+
       - uses: r-lib/actions/setup-pandoc@v2
 
       - uses: r-lib/actions/setup-r@v2
