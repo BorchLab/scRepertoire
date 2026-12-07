@@ -159,11 +159,28 @@ Trex has 2 major functions - the first being ```maTrex()```, which is the backbo
 **theta**  
 If choosing the geometric transformation, what value of theta to use (default is pi)
 
-```{r }
+The autoencoder models (```method = "encoder"```) are loaded through Keras and require a Python environment providing TensorFlow with Keras 2 -- the bundled models were saved under Keras 2 and cannot be deserialized by Keras 3. The encoder calls are shown for reference but are not executed when this article is built:
+
+```{r eval = FALSE}
 Trex_vectors <- maTrex(SeuratObj, 
                        chains = "TRA",
                        encoder.model = "VAE", 
                        encoder.input = "AF")
+
+SeuratObj <- runTrex(SeuratObj, 
+                     chains = "TRB",
+                     encoder.model = "VAE", 
+                     encoder.input = "KF",
+                     reduction.name = "Trex.KF")
+```
+
+The geometric transformation requires no Python and is what the remainder of this article uses. It returns 20 dimensions per cell, where the encoder returns 30.
+
+```{r }
+Trex_vectors <- maTrex(SeuratObj, 
+                       chains = "TRA",
+                       method = "geometric",
+                       theta = pi)
 
 ggplot(data = as.data.frame(Trex_vectors), aes(Trex_1, Trex_2)) + 
   geom_point() + 
@@ -186,9 +203,9 @@ Additionally, ```runTrex()``` can be used to append the Seurat or Single-cell Ex
 ```{r }
 SeuratObj <- runTrex(SeuratObj, 
                     chains = "TRB",
-                    encoder.model = "VAE", 
-                    encoder.input = "KF",
-                    reduction.name = "Trex.KF")
+                    method = "geometric", 
+                    theta = pi,
+                    reduction.name = "Trex.geo")
 ```
 
 # Using Trex Vectors
@@ -198,8 +215,8 @@ After ```runTrex()``` we have the encoded values stored under **"Trex..."**. Usi
 ```{r }
 #Generating UMAP from Trex Neighbors
 SeuratObj <- RunUMAP(SeuratObj, 
-                     reduction = "Trex.KF",
-                     dims = 1:30,
+                     reduction = "Trex.geo",
+                     dims = 1:20,
                      reduction.name = 'Trex.umap', 
                      reduction.key = 'trexUMAP_')
 
@@ -222,8 +239,8 @@ We now can use this in a similar way as other single-cell modalities and calcula
 ```{r }
 SeuratObj <- FindMultiModalNeighbors(
                     SeuratObj, 
-                    reduction.list = list("pca", "apca", "Trex.KF"), 
-                    dims.list = list(1:30, 1:20, 1:30), 
+                    reduction.list = list("pca", "apca", "Trex.geo"), 
+                    dims.list = list(1:30, 1:20, 1:20), 
                     modality.weight.name = "RNA.weight")
 
 SeuratObj <- RunUMAP(SeuratObj, 
@@ -289,16 +306,16 @@ CoNGA.seurat <- CoNGAfy(SeuratObj,
 
 CoNGA.seurat <- runTrex(CoNGA.seurat, 
                         chains = "TRB",
-                        encoder.model = "VAE", 
-                        encoder.input = "KF",
-                        reduction.name = "Trex.KF")
+                        method = "geometric", 
+                        theta = pi,
+                        reduction.name = "Trex.geo")
 
 CoNGA.seurat <- CoNGA.seurat %>%
-                  FindNeighbors(reduction = "Trex.KF") %>%
+                  FindNeighbors(reduction = "Trex.geo") %>%
                   FindClusters(algorithm = 3)
 
 CoNGA.seurat <- RunUMAP(CoNGA.seurat, 
-                     reduction = "Trex.KF", 
+                     reduction = "Trex.geo", 
                      dims = 1:20, 
                      reduction.name = 'Trex.umap', 
                      reduction.key = 'trexUMAP_')
