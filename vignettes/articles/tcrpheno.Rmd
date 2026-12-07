@@ -100,6 +100,12 @@ exported_clones <- exportClones(scRep_example,
                                 write.file = FALSE,
                                 format = "tcrpheno") 
 exported_clones <- na.omit(exported_clones)
+
+# score_tcrs() takes its cell identifiers from the row names, not from the
+# `cell` column, so copy the barcodes across before scoring. Without this the
+# scores come back indexed 1..n and cannot be matched to cells.
+rownames(exported_clones) <- exported_clones$cell
+
 head(exported_clones)
 ```
 
@@ -114,7 +120,7 @@ head(tcrpheno.results)
 
 # Adding to Single Cell Object
 
-To visualize and analyze these TCR-derived phenotype scores in conjunction with gene expression data, we add them to the metadata of our Seurat object.
+To visualize and analyze these TCR-derived phenotype scores in conjunction with gene expression data, we add them to the metadata of our Seurat object. `tcrpheno` drops TCRs with unresolved V/J genes or CDR3 loops outside its trained length range, so fewer cells are scored than are present in the object; `AddMetaData()` matches on barcode and leaves the remainder as `NA`.
 
 ```{r}
 scRep_example <- AddMetaData(scRep_example, tcrpheno.results)
