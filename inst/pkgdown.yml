@@ -1,5 +1,5 @@
-pandoc: 3.6.4
-pkgdown: 2.2.0
+pandoc: '3.13'
+pkgdown: 2.2.1
 pkgdown_sha: ~
 articles:
   articles/Attaching_SC: Attaching_SC.html
@@ -16,7 +16,9 @@ articles:
   articles/immcantation: immcantation.html
   articles/immGLIPH: immGLIPH.html
   articles/immLynx: immLynx.html
+  articles/immNephila: immNephila.html
   articles/immReferent: immReferent.html
+  articles/immSterna: immSterna.html
   articles/immunarch: immunarch.html
   articles/Installation: Installation.html
   articles/Loading: Loading.html
@@ -26,8 +28,9 @@ articles:
   articles/SC_Visualizations: SC_Visualizations.html
   articles/tcrpheno: tcrpheno.html
   articles/Trex: Trex.html
+  articles/vdjHopper: vdjHopper.html
   vignette: vignette.html
-last_built: 2026-04-03T15:49Z
+last_built: 2026-12-07T19:45Z
 urls:
   reference: https://www.borch.dev/uploads/scRepertoire/reference
   article: https://www.borch.dev/uploads/scRepertoire/articles
